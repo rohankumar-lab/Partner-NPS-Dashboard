@@ -95,8 +95,12 @@ canvas{max-height:280px}
 .modal-head h3{font-size:15px}
 .modal-close{background:none;border:none;font-size:22px;cursor:pointer;color:#64748b;line-height:1;padding:0 4px}
 .modal-body{padding:16px 20px;overflow-y:auto}
-.codeRow{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #f1f5f9}
-.roleTag{font-size:11px;color:var(--ink2)}
+.modal-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.copyBtn{padding:6px 12px;border:1px solid #e2e8f0;border-radius:7px;background:#f8fafc;color:var(--ink);font-size:12px;font-weight:600;cursor:pointer}
+.copyBtn:hover{background:#eef2f7}
+.ptable{width:100%;border-collapse:collapse;font-size:13px}
+.ptable th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink2);padding:0 10px 8px 0;border-bottom:1px solid #e2e8f0}
+.ptable td{padding:8px 10px 8px 0;border-bottom:1px solid #f1f5f9}
 .monthBlock{margin-bottom:18px}
 .monthBlock h4{font-size:12px;text-transform:uppercase;letter-spacing:.5px;color:var(--ink2);margin-bottom:8px;border-bottom:1px solid #eef0f3;padding-bottom:4px}
 .qaRow{margin-bottom:10px;font-size:13px}
@@ -165,7 +169,7 @@ canvas{max-height:280px}
   <div class="grid2">
     <div class="card">
       <h3>Rating Breakdown by Question</h3>
-      <div class="hint">Share of 1–5 ratings per satisfaction dimension · click a segment to see referral codes</div>
+      <div class="hint">Share of 1–5 ratings per satisfaction dimension · click a segment to see partners</div>
       <canvas id="stacked"></canvas>
     </div>
     <div class="card">
@@ -178,18 +182,31 @@ canvas{max-height:280px}
   <div class="grid3">
     <div class="card">
       <h3>Agent Connect Frequency</h3>
-      <div class="hint">"How frequently does your agent connect with you?" · click a slice for referral codes</div>
+      <div class="hint">"How frequently does your agent / Account Manager connect with you?" · click a slice to see partners</div>
       <canvas id="freq"></canvas>
     </div>
     <div class="card">
       <h3>Training / Support Demand</h3>
-      <div class="hint">"Would you like more training or support?" · click a slice for referral codes</div>
+      <div class="hint">"Would you like more training or support?" · click a slice to see partners</div>
       <canvas id="training"></canvas>
     </div>
     <div class="card">
       <h3>NPS by Channel</h3>
       <div class="hint">Non-TP (AP) vs TP partners</div>
       <canvas id="byRole"></canvas>
+    </div>
+  </div>
+
+  <div class="grid2" id="tpSection" style="display:none">
+    <div class="card">
+      <h3>TP-only Questions: Ratings</h3>
+      <div class="hint">Share of ratings per question, average out of 5 in brackets · click a segment to see partners</div>
+      <canvas id="tpRatings"></canvas>
+    </div>
+    <div class="card">
+      <h3>TP-only Question: Accounting Feature Usage</h3>
+      <div class="hint">"Have you used or tried out the Accounting Feature within Vyapar?" · click a slice to see partners</div>
+      <canvas id="tpAccounting"></canvas>
     </div>
   </div>
 
@@ -206,7 +223,7 @@ canvas{max-height:280px}
 
 <div class="modal-overlay" id="modalOverlay">
   <div class="modal-box">
-    <div class="modal-head"><h3 id="modalTitle"></h3><button class="modal-close" id="modalClose" type="button">&times;</button></div>
+    <div class="modal-head"><h3 id="modalTitle"></h3><div class="modal-actions"><button class="copyBtn" id="modalCopy" type="button" style="display:none">Copy table</button><button class="modal-close" id="modalClose" type="button">&times;</button></div></div>
     <div class="modal-body" id="modalBody"></div>
   </div>
 </div>
@@ -229,12 +246,18 @@ function categorize(q){
   q = (q||'').toLowerCase();
   if(q.includes('suggestion')) return 'Verbatim';
   if(q.includes('recommend')) return 'NPS';
+  // must run before 'account manager': the TP wording is "How frequently does your Account Manager connect with you?"
+  if(q.includes('connect with you')) return 'Connect Frequency';
   if(q.includes('account manager')) return 'AM Satisfaction';
   if(q.includes('easy') && q.includes('business')) return 'Ease of Business';
   if(q.includes('partner app') || q.includes('partner portal')) return 'Partner App';
   if(q.includes('communication')) return 'Communication';
   if(q.includes('training')) return 'Training Need';
-  if(q.includes('connect with you')) return 'Connect Frequency';
+  // TP-only questions
+  if(q.includes('gst returns')) return 'GST Filing';
+  if(q.includes('collection of sales reports')) return 'Sales Reports';
+  if(q.includes('core business needs')) return 'Core Needs';
+  if(q.includes('accounting feature')) return 'Accounting Usage';
   return 'Other';
 }
 
@@ -250,7 +273,10 @@ function normalizeRows(rows){
       question: r.questionStatement||'',
       format: r.feedbackFormat||'',
       role: (r.roles||'').includes('NTP') ? 'NTP' : ((r.roles||'').includes('TP') ? 'TP' : 'NTP'),
-      cat: categorize(r.questionStatement)
+      cat: categorize(r.questionStatement),
+      apTp: String(r.ap_tp_flag||'').trim(),
+      team: String(r.hunting_farming||'').trim(),
+      manager: String(r.account_manager||'').trim()
     };
   }).filter(r=>r.month);
 }
@@ -335,8 +361,7 @@ function render(){
         const ratingVal = [5,4,3,2,1][el.datasetIndex];
         const dimCat = dims[el.index];
         const matches = data.filter(r=>r.cat===dimCat && !isNaN(num(r)) && num(r)===ratingVal);
-        const {html, count} = codeListHtml(matches);
-        openModal(`${dimLabels[el.index]} — ${ratingVal}★ (${count} partner${count===1?'':'s'})`, html);
+        openPartnerTable(`${dimLabels[el.index]} — ${ratingVal}★`, matches);
       },
       plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},tooltip:{callbacks:{label:(ctx)=>ctx.dataset.label+': '+ctx.raw.toFixed(1)+'%'}}},
       scales:{x:{stacked:true,max:100,ticks:{callback:v=>v+'%'},grid:{color:'#f1f5f9'}},y:{stacked:true,grid:{display:false}}}}});
@@ -363,8 +388,7 @@ function render(){
         if(!elements.length) return;
         const label = freqOrder[elements[0].index];
         const matches = data.filter(r=>r.cat==='Connect Frequency' && r.feedback.toLowerCase()===label.toLowerCase());
-        const {html, count} = codeListHtml(matches);
-        openModal(`Agent Connect Frequency — ${label} (${count} partner${count===1?'':'s'})`, html);
+        openPartnerTable(`Agent Connect Frequency — ${label}`, matches);
       },
       plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}}},cutout:'55%'}});
 
@@ -380,10 +404,11 @@ function render(){
         if(!elements.length) return;
         const label = tOrder[elements[0].index];
         const matches = data.filter(r=>r.cat==='Training Need' && r.feedback.toLowerCase().startsWith(label.toLowerCase()));
-        const {html, count} = codeListHtml(matches);
-        openModal(`Training / Support Demand — ${label} (${count} partner${count===1?'':'s'})`, html);
+        openPartnerTable(`Training / Support Demand — ${label}`, matches);
       },
       plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}}},cutout:'55%'}});
+
+  renderTpOnly(data);
 
   // ---- NPS by channel ---- (ignores role filter, honours month filter)
   const month = document.getElementById('fMonth').value;
@@ -402,6 +427,47 @@ function render(){
   // date range
   const dts = data.map(r=>r.date).sort((a,b)=>a-b);
   document.getElementById('dateRange').textContent = dts.length ? dts[0].toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})+' – '+dts[dts.length-1].toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '—';
+}
+
+// Charts for questions only TP partners are asked. Visible when Channel = TP.
+function renderTpOnly(data){
+  const show = document.getElementById('fRole').value==='TP';
+  document.getElementById('tpSection').style.display = show ? '' : 'none';
+  destroy('tpRatings'); destroy('tpAccounting');
+  if(!show) return;
+  const num = r => parseFloat(r.feedback);
+  const pointer = (evt,elements)=>{ evt.native.target.style.cursor = elements.length ? 'pointer' : 'default'; };
+
+  const qs = [['GST Filing','Faster GST filing'],['Sales Reports','Easier sales report collection'],['Core Needs','Meets core business needs']];
+  const rowsOf = qs.map(([cat])=>data.filter(r=>r.cat===cat && !isNaN(num(r))));
+  const avgOf = rs => rs.length ? (rs.reduce((a,r)=>a+num(r),0)/rs.length).toFixed(2) : 'n/a';
+  // the new survey flow can also record a 0, so show it only when present
+  const levels = [5,4,3,2,1].concat(rowsOf.some(rs=>rs.some(r=>num(r)===0)) ? [0] : []);
+  const colors = {5:C.r5,4:C.r4,3:C.r3,2:C.r2,1:C.r1,0:'#64748b'};
+  charts.tpRatings = new Chart(document.getElementById('tpRatings'),{type:'bar',
+    data:{labels:qs.map(([,label],i)=>[label,'('+avgOf(rowsOf[i])+')']),
+      datasets:levels.map(v=>({label:v+'★',data:rowsOf.map(rs=>rs.filter(r=>num(r)===v).length/(rs.length||1)*100),backgroundColor:colors[v],borderRadius:2}))},
+    options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,onHover:pointer,
+      onClick:(evt,elements)=>{
+        if(!elements.length) return;
+        const el = elements[0], v = levels[el.datasetIndex];
+        openPartnerTable(`${qs[el.index][1]} — ${v}★`, rowsOf[el.index].filter(r=>num(r)===v));
+      },
+      plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},
+        tooltip:{callbacks:{label:(ctx)=>{ const rs=rowsOf[ctx.dataIndex]; return ctx.dataset.label+': '+ctx.raw.toFixed(1)+'% ('+rs.filter(r=>num(r)===levels[ctx.datasetIndex]).length+' of '+rs.length+')'; }}}},
+      scales:{x:{stacked:true,max:100,ticks:{callback:v=>v+'%'},grid:{color:'#f1f5f9'}},y:{stacked:true,grid:{display:false}}}}});
+
+  const uOrder = ['Yes','No','Not aware'];
+  const uRows = uOrder.map(u=>data.filter(r=>r.cat==='Accounting Usage' && r.feedback.toLowerCase()===u.toLowerCase()));
+  charts.tpAccounting = new Chart(document.getElementById('tpAccounting'),{type:'doughnut',
+    data:{labels:uOrder,datasets:[{data:uRows.map(r=>r.length),backgroundColor:[C.purple,'#c4b5fd','#e2e8f0'],borderWidth:2,borderColor:'#fff'}]},
+    options:{responsive:true,maintainAspectRatio:false,onHover:pointer,
+      onClick:(evt,elements)=>{
+        if(!elements.length) return;
+        const i = elements[0].index;
+        openPartnerTable(`Accounting Feature Usage — ${uOrder[i]}`, uRows[i]);
+      },
+      plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}}},cutout:'55%'}});
 }
 
 const VSKIP = new Set(['no','no.','n0','nil','none','na','n/a','nothing','ok','-','.','good','its good','good sir','no any problem','everything good']);
@@ -444,20 +510,59 @@ function renderVerbatims(data){
 }
 
 /* ---- Referral code modal + lookup ---- */
-// De-dupes matched rows to one entry per referral code, for the click-to-drilldown popups
-function codeListHtml(matches){
-  const seen = new Set();
-  const rowsHtml = matches.filter(r=>{
-    if(!r.referralCode || seen.has(r.referralCode)) return false;
-    seen.add(r.referralCode); return true;
-  }).map(r=>`<div class="codeRow"><span class="chip code" data-code="${r.referralCode}">${r.referralCode}</span><span class="roleTag">${r.role==='NTP'?'Non-TP':'TP'}</span></div>`).join('');
-  return {html: rowsHtml || '<div class="empty">No referral codes found for this selection.</div>', count: seen.size};
+const PARTNER_COLS = [
+  ['Referral Code', r=>r.referralCode],
+  ['AP/TP', r=>r.apTp],
+  ['Team', r=>r.team.toLowerCase()==='ca' ? 'CA' : r.team.charAt(0).toUpperCase()+r.team.slice(1)],
+  ['Account Manager', r=>r.manager]
+];
+const esc = v => String(v).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let copyData = '';
+
+// Drill-down popup: one row per referral code. If a partner gave the same answer
+// more than once, their latest answer decides the team and account manager shown.
+function openPartnerTable(title, matches){
+  const latest = new Map();
+  matches.forEach(r=>{
+    if(!r.referralCode) return;
+    const prev = latest.get(r.referralCode);
+    if(!prev || r.date > prev.date) latest.set(r.referralCode, r);
+  });
+  const rows = [...latest.values()].map(r=>PARTNER_COLS.map(([,get])=>get(r)));
+  const heading = `${title} (${rows.length} partner${rows.length===1?'':'s'})`;
+  if(!rows.length){ openModal(heading, '<div class="empty">No referral codes found for this selection.</div>'); return; }
+  const html = `<table class="ptable"><thead><tr>${PARTNER_COLS.map(([h])=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${
+    rows.map(cells=>`<tr>${cells.map((v,i)=>i===0
+      ? `<td><span class="chip code" data-code="${esc(v)}">${esc(v)}</span></td>`
+      : `<td>${v ? esc(v) : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  // tab-separated, so it pastes into separate columns in Sheets or Excel
+  openModal(heading, html, [PARTNER_COLS.map(([h])=>h), ...rows].map(c=>c.map(v=>v.replace(/\s+/g,' ')).join('\t')).join('\n'));
 }
 
-function openModal(title, bodyHtml){
+function openModal(title, bodyHtml, copyText){
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = bodyHtml;
+  document.getElementById('modalBody').scrollTop = 0;
+  copyData = copyText || '';
+  const btn = document.getElementById('modalCopy');
+  btn.style.display = copyData ? '' : 'none';
+  btn.textContent = 'Copy table';
   document.getElementById('modalOverlay').classList.add('open');
+}
+
+async function copyTable(){
+  const btn = document.getElementById('modalCopy');
+  let ok = false;
+  try{ await navigator.clipboard.writeText(copyData); ok = true; }
+  catch(e){ // clipboard API is blocked on some pages, e.g. a file opened from disk
+    const ta = document.createElement('textarea');
+    ta.value = copyData; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try{ ok = document.execCommand('copy'); }catch(_){}
+    ta.remove();
+  }
+  btn.textContent = ok ? 'Copied ✓' : 'Copy failed';
+  setTimeout(()=>{ btn.textContent = 'Copy table'; }, 2000);
 }
 function closeModal(){ document.getElementById('modalOverlay').classList.remove('open'); }
 
@@ -504,6 +609,7 @@ document.getElementById('vSearch').addEventListener('input', ()=>renderVerbatims
 
 document.getElementById('refLookupBtn').addEventListener('click', ()=>doReferralLookup(document.getElementById('refLookupInput').value));
 document.getElementById('refLookupInput').addEventListener('keydown', e=>{ if(e.key==='Enter'){ doReferralLookup(e.target.value); } });
+document.getElementById('modalCopy').addEventListener('click', copyTable);
 document.getElementById('modalClose').addEventListener('click', closeModal);
 document.getElementById('modalOverlay').addEventListener('click', e=>{ if(e.target.id==='modalOverlay') closeModal(); });
 document.addEventListener('keydown', e=>{ if(e.key==='Escape') closeModal(); });
